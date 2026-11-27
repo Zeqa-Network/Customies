@@ -7,7 +7,6 @@ use Closure;
 use customiesdevs\customies\SharedRegistry;
 use customiesdevs\customies\util\NBT;
 use InvalidArgumentException;
-use pmmp\thread\Thread as NativeThread;
 use pocketmine\block\Block;
 use pocketmine\data\bedrock\item\BlockItemIdMap;
 use pocketmine\data\bedrock\item\SavedItemData;
@@ -19,7 +18,6 @@ use pocketmine\item\StringToItemParser;
 use pocketmine\lang\Translatable;
 use pocketmine\nbt\tag\CompoundTag;
 use pocketmine\network\mcpe\convert\TypeConverter;
-use pocketmine\network\mcpe\protocol\ProtocolInfo;
 use pocketmine\network\mcpe\protocol\serializer\ItemTypeDictionary;
 use pocketmine\network\mcpe\protocol\types\CacheableNbt;
 use pocketmine\network\mcpe\protocol\types\ItemTypeEntry;
@@ -29,8 +27,9 @@ use pocketmine\world\format\io\GlobalItemDataHandlers;
 use ReflectionClass;
 use RuntimeException;
 
-use function array_unique;
+use function array_slice;
 use function array_values;
+use function count;
 use function usort;
 
 final class CustomiesItemFactory {
@@ -41,8 +40,10 @@ final class CustomiesItemFactory {
 	 */
 	private array $itemTableEntries = [];
 	/** @var list<array{string, int, ItemTypeEntry}> */
-	private array $threadMappings = [];
-	private bool $threadListenerRegistered = false;
+	private array $mappings = [];
+	private bool $listenerRegistered = false;
+	private ?int $sortedMappings = null;
+	private bool $componentTreesDropped = false;
 	private array $groups = [];
 
 	/**
@@ -164,30 +165,28 @@ final class CustomiesItemFactory {
 	 * Registers a custom item ID to the required mappings in the global ItemTypeDictionary instance.
 	 */
 	private function registerCustomItemMapping(string $identifier, int $itemId, ItemTypeEntry $entry): void {
-		if(NativeThread::getCurrentThread() !== null){
-			$this->threadMappings[] = [$identifier, $itemId, $entry];
-			if(!$this->threadListenerRegistered){
-				$this->threadListenerRegistered = true;
-				TypeConverter::addCreationListener(function(TypeConverter $converter): void {
-					foreach($this->threadMappings as [$identifier, $itemId, $entry]){
-						$this->applyItemMapping($converter->getItemTypeDictionary(), $identifier, $itemId, $entry);
-					}
-				});
-			}
-			foreach(TypeConverter::getAll() as $converter){
-				$this->applyItemMapping($converter->getItemTypeDictionary(), $identifier, $itemId, $entry);
-			}
-			return;
+		$this->mappings[] = [$identifier, $itemId, $entry];
+		if(!$this->listenerRegistered){
+			$this->listenerRegistered = true;
+			TypeConverter::addCreationListener(function(TypeConverter $converter): void {
+				$dictionary = $converter->getItemTypeDictionary();
+				$sorted = $this->sortedMappings ?? count($this->mappings);
+				foreach(array_slice($this->mappings, 0, $sorted) as [$identifier, $itemId, $entry]){
+					$this->applyItemMapping($dictionary, $identifier, $itemId, $entry);
+				}
+				if($this->sortedMappings !== null){
+					$this->sortItemTypes($dictionary);
+				}
+				foreach(array_slice($this->mappings, $sorted) as [$identifier, $itemId, $entry]){
+					$this->applyItemMapping($dictionary, $identifier, $itemId, $entry);
+				}
+				if($this->componentTreesDropped){
+					self::dropComponentTrees($dictionary);
+				}
+			});
 		}
-		$protocols = array_unique([...ProtocolInfo::ACCEPTED_PROTOCOL, ProtocolInfo::CURRENT_PROTOCOL]);
-		foreach($protocols as $protocolId){
-			try{
-				$dictionary = TypeConverter::getInstance($protocolId)->getItemTypeDictionary();
-			}catch(\Throwable){
-				// Some protocol IDs in forks may not have converter assets loaded; skip those safely.
-				continue;
-			}
-			$this->applyItemMapping($dictionary, $identifier, $itemId, $entry);
+		foreach(TypeConverter::getAll() as $converter){
+			$this->applyItemMapping($converter->getItemTypeDictionary(), $identifier, $itemId, $entry);
 		}
 	}
 
@@ -198,21 +197,44 @@ final class CustomiesItemFactory {
 				$this->registerCustomItemMapping($identifier, $entry->getNumericId(), $entry);
 			}
 		}
-		$custom = $this->itemTableEntries;
+		$this->sortedMappings = count($this->mappings);
 		foreach(TypeConverter::getAll() as $converter){
-			(function() use ($custom): void {
-				$vanilla = [];
-				$own = [];
-				foreach($this->itemTypes as $entry){
-					if(isset($custom[$entry->getStringId()])){
-						$own[] = $entry;
-					}else{
-						$vanilla[] = $entry;
-					}
+			$this->sortItemTypes($converter->getItemTypeDictionary());
+		}
+	}
+
+	private function sortItemTypes(ItemTypeDictionary $dictionary): void {
+		$custom = $this->itemTableEntries;
+		(function() use ($custom): void {
+			$vanilla = [];
+			$own = [];
+			foreach($this->itemTypes as $entry){
+				if(isset($custom[$entry->getStringId()])){
+					$own[] = $entry;
+				}else{
+					$vanilla[] = $entry;
 				}
-				usort($own, static fn(ItemTypeEntry $a, ItemTypeEntry $b): int => $a->getNumericId() <=> $b->getNumericId());
-				$this->itemTypes = [...$vanilla, ...$own];
-			})->call($converter->getItemTypeDictionary());
+			}
+			usort($own, static fn(ItemTypeEntry $a, ItemTypeEntry $b): int => $a->getNumericId() <=> $b->getNumericId());
+			$this->itemTypes = [...$vanilla, ...$own];
+		})->call($dictionary);
+	}
+
+	public function dropComponentNbtTrees(): void {
+		$this->componentTreesDropped = true;
+		foreach(TypeConverter::getAll() as $converter){
+			self::dropComponentTrees($converter->getItemTypeDictionary());
+		}
+	}
+
+	private static function dropComponentTrees(ItemTypeDictionary $dictionary): void {
+		$empty = new CompoundTag();
+		foreach($dictionary->getEntries() as $entry){
+			$nbt = $entry->getComponentNbt();
+			$nbt->getEncodedNbt();
+			(function() use ($empty): void {
+				$this->nbtRoot = $empty;
+			})->call($nbt);
 		}
 	}
 

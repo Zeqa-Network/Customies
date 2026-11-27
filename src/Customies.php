@@ -24,6 +24,7 @@ final class Customies {
 		$cachePath = $plugin->getDataFolder() . "customies_idcache";
 		$plugin->getScheduler()->scheduleDelayedTask(new ClosureTask(static function () use ($cachePath): void {
 			BlockPalette::getInstance()->sortStates();
+			CustomiesItemFactory::getInstance()->dropComponentNbtTrees();
 			CustomiesBlockFactory::getInstance()->addWorkerInitHook($cachePath);
 		}), 0);
 	}

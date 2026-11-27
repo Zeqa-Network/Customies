@@ -12,6 +12,7 @@ use pocketmine\nbt\tag\StringTag;
 use pocketmine\network\mcpe\protocol\ItemRegistryPacket;
 use pocketmine\network\mcpe\protocol\ProtocolInfo;
 use pocketmine\network\mcpe\protocol\ResourcePackStackPacket;
+use pocketmine\network\mcpe\protocol\serializer\NetworkNbtSerializer;
 use pocketmine\network\mcpe\protocol\StartGamePacket;
 use pocketmine\network\mcpe\protocol\types\BlockPaletteEntry;
 use pocketmine\network\mcpe\protocol\types\CacheableNbt;
@@ -117,7 +118,7 @@ final class CustomiesListener implements Listener {
 		if($protocolId >= ProtocolInfo::PROTOCOL_1_20_60){
 			return $entry;
 		}
-		$root = clone $entry->getComponentNbt()->getRoot();
+		$root = (new NetworkNbtSerializer())->read($entry->getComponentNbt()->getEncodedNbt())->getTag();
 		if(!$root instanceof CompoundTag){
 			return $entry;
 		}
