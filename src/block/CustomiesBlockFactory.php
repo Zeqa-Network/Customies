@@ -43,6 +43,8 @@ use function usort;
 final class CustomiesBlockFactory {
 	use SingletonTrait;
 
+	private const FIRST_BLOCK_ID = 20000;
+
 	/**
 	 * @var Closure[]
 	 * @phpstan-var array<string, array{(Closure(int): Block), (Closure(BlockStateWriter): Block), (Closure(Block): BlockStateReader)}>
@@ -60,14 +62,14 @@ final class CustomiesBlockFactory {
 	 * It is especially important for the workers that deal with chunk encoding, as using the wrong runtime ID mappings
 	 * can result in massive issues with almost every block showing as the wrong thing and causing lag to clients.
 	 */
-	public function addWorkerInitHook(string $cachePath): void {
-		if($this->blockFuncs === [] && SharedRegistry::getInstance()->getBlocks() === []){
+	public function addWorkerInitHook(string $cachePath, ?string $hostBlocksFile = null): void {
+		if($this->blockFuncs === [] && SharedRegistry::getInstance()->getBlocks() === [] && SharedRegistry::getInstance()->getHostBlocks() === []){
 			return;
 		}
 		$server = Server::getInstance();
 		$blocks = $this->blockFuncs;
-		$server->getAsyncPool()->addWorkerStartHook(static function (int $worker) use ($cachePath, $server, $blocks): void {
-			$server->getAsyncPool()->submitTaskToWorker(new AsyncRegisterBlocksTask($cachePath, $blocks), $worker);
+		$server->getAsyncPool()->addWorkerStartHook(static function (int $worker) use ($cachePath, $server, $blocks, $hostBlocksFile): void {
+			$server->getAsyncPool()->submitTaskToWorker(new AsyncRegisterBlocksTask($cachePath, $blocks, $hostBlocksFile), $worker);
 		});
 	}
 
@@ -246,7 +248,8 @@ final class CustomiesBlockFactory {
 	}
 
 	public function registerSharedBlocks(): void {
-		foreach(SharedRegistry::getInstance()->getBlocks() as $identifier => [$properties, $stateTags]){
+		$registry = SharedRegistry::getInstance();
+		foreach($registry->getBlocks() + $registry->getHostBlocks() as $identifier => [$properties, $stateTags]){
 			if(isset($this->blockFuncs[$identifier])){
 				continue;
 			}
@@ -269,10 +272,12 @@ final class CustomiesBlockFactory {
 			usort($entries, static function(BlockPaletteEntry $a, BlockPaletteEntry $b): int {
 				return strcmp(hash("fnv164", $a->getName()), hash("fnv164", $b->getName()));
 			});
+			$own = 0;
 			foreach($entries as $i => $entry){
-				$root = $entry->getStates()->getRoot()
-					->setTag("vanilla_block_data", CompoundTag::create()
-						->setInt("block_id", 10000 + $i));
+				$root = $entry->getStates()->getRoot();
+				if($root->getCompoundTag("vanilla_block_data") === null){
+					$root->setTag("vanilla_block_data", CompoundTag::create()->setInt("block_id", self::FIRST_BLOCK_ID + $own++));
+				}
 				$this->blockPaletteEntries[$protocolId][$i] = new BlockPaletteEntry($entry->getName(), new CacheableNbt($root));
 			}
 		}
