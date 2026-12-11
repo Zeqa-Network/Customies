@@ -37,6 +37,9 @@ final class SharedRegistry {
 	private array $items = [];
 	/** @var array<string, array{name: string, properties: string, states: list<array{meta: int, states: string}>}> */
 	private array $blocks = [];
+	/** @var array<string, array{name: string, properties: string, states: list<array{meta: int, states: string}>}> */
+	private array $hostBlocks = [];
+	private string $hostHash = "";
 	private bool $loaded = false;
 	private ?string $updatePath = null;
 
@@ -58,6 +61,20 @@ final class SharedRegistry {
 			$this->blocks[$block["name"]] = $block;
 		}
 		$this->loaded = true;
+	}
+
+	public function loadHostBlocks(string $path): void {
+		/** @var array{hash: string, blocks: list<array{name: string, properties: string, states: list<array{meta: int, states: string}>}>} $data */
+		$data = json_decode((string) file_get_contents($path), true, flags: JSON_THROW_ON_ERROR);
+		$this->hostBlocks = [];
+		foreach($data["blocks"] as $block){
+			$this->hostBlocks[$block["name"]] = $block;
+		}
+		$this->hostHash = $data["hash"];
+	}
+
+	public function getHostHash(): string {
+		return $this->hostHash;
 	}
 
 	public function getItemId(string $identifier, int $fallback): int {
@@ -135,8 +152,23 @@ final class SharedRegistry {
 	 * @return array<string, array{CompoundTag, list<array{int, CompoundTag}>}>
 	 */
 	public function getBlocks(): array {
+		return self::decodeBlocks($this->blocks);
+	}
+
+	/**
+	 * @return array<string, array{CompoundTag, list<array{int, CompoundTag}>}>
+	 */
+	public function getHostBlocks(): array {
+		return self::decodeBlocks($this->hostBlocks);
+	}
+
+	/**
+	 * @param array<string, array{name: string, properties: string, states: list<array{meta: int, states: string}>}> $encoded
+	 * @return array<string, array{CompoundTag, list<array{int, CompoundTag}>}>
+	 */
+	private static function decodeBlocks(array $encoded): array {
 		$blocks = [];
-		foreach($this->blocks as $name => $block){
+		foreach($encoded as $name => $block){
 			$states = [];
 			foreach($block["states"] as $state){
 				$states[] = [$state["meta"], self::decode($state["states"])];

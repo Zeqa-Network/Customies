@@ -5,6 +5,7 @@ namespace customiesdevs\customies\task;
 
 use customiesdevs\customies\block\BlockPalette;
 use customiesdevs\customies\block\CustomiesBlockFactory;
+use customiesdevs\customies\SharedRegistry;
 use pmmp\thread\ThreadSafeArray;
 use pocketmine\block\Block;
 use pocketmine\data\bedrock\block\convert\BlockStateReader;
@@ -22,7 +23,7 @@ final class AsyncRegisterBlocksTask extends AsyncTask {
 	 * @param Closure[] $blockFuncs
 	 * @phpstan-param array<string, array{(Closure(int): Block), (Closure(BlockStateWriter): Block), (Closure(Block): BlockStateReader)}> $blockFuncs
 	 */
-	public function __construct(private string $cachePath, array $blockFuncs) {
+	public function __construct(private string $cachePath, array $blockFuncs, private ?string $hostBlocksFile = null) {
 		$this->blockFuncs = new ThreadSafeArray();
 		$this->serializer = new ThreadSafeArray();
 		$this->deserializer = new ThreadSafeArray();
@@ -45,6 +46,9 @@ final class AsyncRegisterBlocksTask extends AsyncTask {
 			// We do not care about the model or creative inventory data in other threads since it is unused outside of
 			// the main thread.
 			CustomiesBlockFactory::getInstance()->registerBlock($blockFunc, $identifier, serializer: $this->serializer[$identifier], deserializer: $this->deserializer[$identifier]);
+		}
+		if($this->hostBlocksFile !== null){
+			SharedRegistry::getInstance()->loadHostBlocks($this->hostBlocksFile);
 		}
 		CustomiesBlockFactory::getInstance()->registerSharedBlocks();
 		BlockPalette::getInstance()->sortStates();
